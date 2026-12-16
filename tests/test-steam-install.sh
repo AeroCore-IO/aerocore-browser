@@ -70,7 +70,7 @@ assert after.split(b"\x02appid\0")[1][:4] == before.split(b"\x02appid\0")[1][:4]
 PY
 rm -rf "$XDG_DATA_HOME" "${db%/*}/grid"
 bash scripts/install-built.sh
-AEROCORE_BROWSER_VERSION=1.2.3 bash appimage/install.sh
+bash appimage/install.sh
 cmp "$fixture" "$db"
 [[ $(wc -l <"$calls") -eq 1 && ! -e "$db.bak" ]]
 grep -Fx "$XDG_DATA_HOME/applications/io.aerocore.Browser.desktop" "$calls"
@@ -78,6 +78,53 @@ grep -Fx cover "${db%/*}"/grid/*p.png
 
 # A failed submission or process check must never fall back to editing VDF.
 rm "$db"
-if fail=1 AEROCORE_BROWSER_VERSION=1.2.3 bash appimage/install.sh; then exit 1; fi
-if status=2 AEROCORE_BROWSER_VERSION=1.2.3 bash appimage/install.sh; then exit 1; fi
+if fail=1 bash appimage/install.sh; then exit 1; fi
+if status=2 bash appimage/install.sh; then exit 1; fi
 [[ ! -e "$db" && $(wc -l <"$calls") -eq 2 ]]
+
+# Exercise the AppImage entry point without a GUI binary, display or stdin.
+exec </dev/null
+install -m755 appimage/AppRun "$pkg/AppRun"
+install -m755 appimage/install.sh "$pkg/usr/bin/aerocore-browser-install-payload"
+unset AEROCORE_APPIMAGE_DIR
+for tool in kdialog zenity notify-send; do
+    ln -sf "$tmp/bin/steam" "$tmp/bin/$tool"
+done
+rm -rf "$XDG_DATA_HOME"
+app="$pkg/AppRun"
+"$app" --help | grep -F -- '--headless'
+"$app" --check | grep -Fx action=install
+"$app" --check --install-dir "$tmp/custom path" | grep -Fx "install_dir=$tmp/custom path"
+[[ ! -e "$XDG_DATA_HOME" && ! -e "$tmp/custom path" ]]
+"$app" --headless --install-dir "$tmp/custom path" --check | grep -Fx "install_dir=$tmp/custom path"
+AEROCORE_BROWSER_VERSION=0.0.1 "$app" --headless
+AEROCORE_BROWSER_VERSION=0.0.1 "$app" --check | grep -Fx action=reinstall
+"$app" --check | grep -Fx version=1.2.3
+"$app" --headless --check | grep -Fx action=reinstall
+"$app" --headless
+echo 1.0.0 >"${launcher%/*}/.aerocore-browser-version"
+"$app" --headless --check | grep -Fx action=upgrade
+"$app" --headless
+cmp "$fixture" "$db"
+
+expect_exit() {
+    local expected="$1" result=0
+    shift
+    "$app" --headless "$@" 2>"$tmp/error" || result=$?
+    [[ "$result" == "$expected" && -s "$tmp/error" ]]
+}
+
+expect_exit 2 --check --uninstall
+expect_exit 2 --install-dir
+expect_exit 2 --unknown
+expect_exit 1 --install-dir "$tmp/bin"
+expect_exit 1 --uninstall
+[[ -x "$launcher" ]]
+echo 2.0.0 >"${launcher%/*}/.aerocore-browser-version"
+"$app" --headless --check | grep -Fx action=blocked
+expect_exit 3
+status=1 "$app" --headless --uninstall
+[[ ! -d "${launcher%/*}" && $(wc -l <"$calls") -eq 3 ]]
+[[ $("$helper" --list --file "$db") == "$db" ]]
+echo 'version: "invalid"' >"$pkg/manifest.yaml"
+expect_exit 1

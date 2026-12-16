@@ -2,6 +2,27 @@
 set -euo pipefail
 
 APPDIR="${APPDIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
+export AEROCORE_APPIMAGE_DIR="${APPDIR}"
+
+# Dispatch before probing the GUI binary or loading Qt platform plugins.
+if [[ "${1:-}" == --check ]]; then
+    set -- --headless "$@"
+fi
+case "${1:-}" in
+    --headless|--help|-h)
+        export LD_LIBRARY_PATH="${APPDIR}/lib:${APPDIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+        exec bash "${APPDIR}/usr/bin/aerocore-browser-install-payload" "$@"
+        ;;
+    --status)
+        printf 'Use --check to query the installation.\n' >&2
+        exit 2
+        ;;
+    --uninstall|--install-dir)
+        printf 'Use --headless before %s. See --help for details.\n' "$1" >&2
+        exit 2
+        ;;
+esac
+
 INSTALLER="${APPDIR}/usr/bin/aerocore-browser-installer"
 
 if [[ ! -x "${INSTALLER}" ]]; then
@@ -30,5 +51,4 @@ export QT_QPA_PLATFORM_PLUGIN_PATH="${APPDIR}/plugins/platforms"
 # override available for future bundles that include the Wayland plugin.
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
 
-export AEROCORE_APPIMAGE_DIR="${APPDIR}"
 exec "${INSTALLER}" "$@"

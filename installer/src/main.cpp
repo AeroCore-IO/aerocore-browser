@@ -146,7 +146,7 @@ private:
         environment.insert(QStringLiteral("AEROCORE_APPIMAGE_DIR"), appImageDir());
         environment.insert(QStringLiteral("AEROCORE_BROWSER_VERSION"), QStringLiteral(AEROCORE_BROWSER_VERSION));
         process.setProcessEnvironment(environment);
-        const QStringList statusArguments{payloadPath(), QStringLiteral("--status")};
+        const QStringList statusArguments{payloadPath(), QStringLiteral("--check")};
         process.start(QStringLiteral("bash"), statusArguments);
         if (!process.waitForFinished(2000)) {
             return;

@@ -78,6 +78,24 @@ Running the AppImage without arguments opens the graphical installer. After inst
 
 When Steam is running, the installer uses the host's `steamos-add-to-steam` command to add a missing shortcut without restarting Steam. When Steam is closed, the installer can register the shortcut directly in `shortcuts.vdf`.
 
+### Headless installation
+
+Run the AppImage as the Steam user. `--headless` skips the graphical installer and desktop notifications. It needs neither a display nor an interactive terminal. Steam shortcut registration still requires a Steam user profile and, for a new shortcut while Steam is running, access to the running client.
+
+```bash
+image=./AeroCore-Browser-zh-CN-x86_64.AppImage
+chmod +x "$image"
+"$image" --help
+"$image" --check
+"$image" --headless
+```
+
+The last command installs, upgrades, or reinstalls the bundled version. To choose a different location, append `--install-dir "/absolute/path"` to each headless command. Use a dedicated directory. Running `"$image" --headless --uninstall` removes the entire installation directory and its shortcuts. Close Steam first. Headless uninstall refuses to stop a running Steam client.
+
+`--check` runs without a GUI and makes no changes. It also works as `--headless --check`. It prints one `key=value` pair per line for `installed`, `version`, `action`, and `install_dir`. The action is `install`, `upgrade`, `reinstall`, or `blocked`. A successful query returns zero even when a downgrade would be blocked.
+
+Progress goes to stdout and errors go to stderr. Exit code `0` means success, `2` indicates invalid arguments, and `3` indicates a refused downgrade. Treat other nonzero codes as failures.
+
 ### Release files
 
 Build either variant with `PACKAGE_VARIANT`. The default is `zh-CN`. Pass the version without the leading `v`.
