@@ -45,6 +45,7 @@ jobs:
             libqt6sql6-sqlite \
             libmd4c0 \
             qt6-declarative-dev \
+            qt6-l10n-tools \
             qt6-svg-dev \
             qt6-svg-plugins \
             qt6-websockets-dev \
