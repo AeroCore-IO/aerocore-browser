@@ -201,12 +201,7 @@ STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aerocore-browser-install.XXXXXX")"
 trap 'rm -rf -- "${STAGING_DIR}"' EXIT
 
 notify_info "Installing AeroCore Browser to ${INSTALL_DIR}..."
-if ! {
-    if ! stop_steam; then
-        printf 'Steam could not be stopped; refusing to update its shortcut database.\n' >&2
-        exit 1
-    fi
-
+install_browser() {
     mkdir -p "${STAGING_DIR}" "${INSTALL_PARENT}" "${DESKTOP_DIR}"
     cp -a "${APPDIR}/." "${STAGING_DIR}/"
     install -m 0755 "${INSTALLED_APP_RUN}" "${STAGING_DIR}/AppRun"
@@ -219,10 +214,10 @@ if ! {
     cat >"${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
-Name=AeroCore Browser
+Name=${STEAM_SHORTCUT_NAME}
 Comment=Controller-first browser for SteamOS Gaming Mode
 Exec="${INSTALL_DIR}/run.sh"
-Icon=${INSTALL_DIR}/io.aerocore.Browser.svg
+Icon=${INSTALL_DIR}/aerocore-browser-steam-icon.png
 Terminal=false
 Categories=Network;WebBrowser;
 StartupNotify=true
@@ -235,6 +230,7 @@ EOF
         printf 'Warning: Steam shortcut helper is not available.\n' >&2
         exit 1
     elif ! "${STEAM_HELPER}" \
+        --desktop "${DESKTOP_FILE}" \
         --name "${STEAM_SHORTCUT_NAME}" \
         --launcher "${INSTALL_DIR}/run.sh" \
         --icon "${INSTALL_DIR}/aerocore-browser-steam-icon.png" \
@@ -242,10 +238,9 @@ EOF
         printf 'Steam shortcut registration failed.\n' >&2
         exit 1
     fi
-}; then
-    notify_error "AeroCore Browser installation failed."
-    exit 1
-fi
+}
+
+install_browser
 
 notify_info "AeroCore Browser installed successfully."
 printf 'Desktop entry: %s\n' "${DESKTOP_FILE}"

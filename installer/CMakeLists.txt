@@ -6,7 +6,7 @@ project(AeroCoreBrowserInstaller VERSION ${VERSION} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets)
 find_package(Intl REQUIRED)
 find_program(MSGFMT_EXECUTABLE NAMES msgfmt REQUIRED)
 
@@ -43,6 +43,8 @@ target_link_libraries(aerocore-browser-installer PRIVATE
 
 target_link_libraries(aerocore-steam-shortcut PRIVATE
     Qt6::Core
+    Qt6::Network
+    Qt6::WebSockets
 )
 
 target_compile_definitions(aerocore-browser-installer PRIVATE
@@ -64,3 +66,7 @@ set_target_properties(aerocore-steam-shortcut PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "$ORIGIN/../../lib"
 )
+
+# The portable browser already carries Core and Network.
+install(FILES "$<TARGET_FILE:Qt6::WebSockets>" DESTINATION lib
+    RENAME libQt6WebSockets.so.6 COMPONENT ShortcutRuntime)

@@ -83,9 +83,3 @@ msgstr "重试"
 
 msgid "Unable to start the installer process."
 msgstr "无法启动安装器进程。"
-
-msgid "Close Steam before installation"
-msgstr "安装前关闭 Steam"
-
-msgid "AeroCore Browser will be registered in Steam as a non-Steam app.\n\nThe installer must close Steam and any Steam helpers before updating Steam's shortcut database. Continue?"
-msgstr "汽核浏览器将作为非 Steam 应用注册到 Steam。\n\n安装器必须关闭 Steam 及其辅助进程，才能更新 Steam 的快捷方式数据库。是否继续？"

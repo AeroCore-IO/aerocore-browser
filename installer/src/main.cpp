@@ -4,7 +4,6 @@
 #include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMessageBox>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressBar>
@@ -181,21 +180,6 @@ private:
     {
         if (m_process) {
             return;
-        }
-
-        if (!uninstall) {
-            const auto choice = QMessageBox::warning(
-                this,
-                text("Close Steam before installation"),
-                text(
-                    "AeroCore Browser will be registered in Steam as a non-Steam app.\n\n"
-                    "The installer must close Steam and any Steam helpers before updating "
-                    "Steam's shortcut database. Continue?"),
-                QMessageBox::Yes | QMessageBox::Cancel,
-                QMessageBox::Yes);
-            if (choice != QMessageBox::Yes) {
-                return;
-            }
         }
 
         m_status->setText(uninstall ? text("Uninstalling…") : text("Installing…"));

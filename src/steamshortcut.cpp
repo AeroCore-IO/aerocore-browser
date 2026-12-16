@@ -2,16 +2,27 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QList>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QPair>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QStringList>
 #include <QTextStream>
+#include <QThread>
+#include <QTimer>
 #include <QVector>
+#include <QWebSocket>
 
 #include <algorithm>
 #include <cstring>
@@ -169,10 +180,12 @@ VdfNode objectNode(const QByteArray &key, QVector<VdfNode> children = {})
     return node;
 }
 
+// Steam writes "Exe" while older AeroCore shortcuts use "exe".
+// Fold field names only. Paths and other values remain case-sensitive.
 VdfNode *findNode(QVector<VdfNode> *nodes, const QByteArray &key)
 {
     for (VdfNode &node : *nodes) {
-        if (node.key == key) {
+        if (node.key.compare(key, Qt::CaseInsensitive) == 0) {
             return &node;
         }
     }
@@ -182,7 +195,7 @@ VdfNode *findNode(QVector<VdfNode> *nodes, const QByteArray &key)
 const VdfNode *findNode(const QVector<VdfNode> &nodes, const QByteArray &key)
 {
     for (const VdfNode &node : nodes) {
-        if (node.key == key) {
+        if (node.key.compare(key, Qt::CaseInsensitive) == 0) {
             return &node;
         }
     }
@@ -359,13 +372,13 @@ void updateShortcutEntry(VdfNode *entry,
                          const QByteArray &icon,
                          const QByteArray &launchOptions)
 {
-    const QSet<QByteArray> managedKeys{
-        "appid", "AppName", "exe", "StartDir", "icon", "ShortcutPath", "LaunchOptions",
-        "IsHidden", "AllowDesktopConfig", "AllowOverlay", "OpenVR", "Devkit", "DevkitGameID",
-        "DevkitOverrideAppID", "LastPlayTime", "FlatpakAppID", "tags",
+    static const QSet<QByteArray> managedKeys{
+        "appid", "appname", "exe", "startdir", "icon", "shortcutpath", "launchoptions",
+        "ishidden", "allowdesktopconfig", "allowoverlay", "openvr", "devkit", "devkitgameid",
+        "devkitoverrideappid", "lastplaytime", "flatpakappid", "tags",
     };
-    entry->children.erase(std::remove_if(entry->children.begin(), entry->children.end(), [&managedKeys](const VdfNode &node) {
-                              return managedKeys.contains(node.key);
+    entry->children.erase(std::remove_if(entry->children.begin(), entry->children.end(), [](const VdfNode &node) {
+                              return managedKeys.contains(node.key.toLower());
                           }),
                           entry->children.end());
 
@@ -460,6 +473,172 @@ int listShortcuts(const QStringList &paths)
         }
     }
     return 0;
+}
+
+int runOnHost(QString program, QStringList arguments)
+{
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    // Host tools (especially kmimetypefinder) must load the system Qt.
+    for (const auto key : {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"}) {
+        environment.remove(QString::fromLatin1(key));
+    }
+    process.setProcessEnvironment(environment);
+    if (qEnvironmentVariableIsSet("CONTAINER_ID")) {
+        arguments.prepend(program);
+        program = QStringLiteral("distrobox-host-exec");
+    }
+    process.setProcessChannelMode(QProcess::ForwardedChannels);
+    process.start(program, arguments);
+    if (!process.waitForFinished(30000) || process.exitStatus() != QProcess::NormalExit) {
+        return -1;
+    }
+    return process.exitCode();
+}
+
+QString unquotePath(QByteArray value)
+{
+    if (value.size() >= 2 && value.startsWith('"') && value.endsWith('"')) {
+        value = value.sliced(1, value.size() - 2);
+    }
+    return QString::fromUtf8(value);
+}
+
+// Steam caches the grid when it creates the shortcut. Notify the running
+// client through its existing local UI endpoint, without enabling debugging.
+bool refreshArtwork(const QString &artworkDir, quint32 appId)
+{
+    QNetworkAccessManager network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1:8080/json/list")));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    auto *reply = network.get(request);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    timeout.start(1000);
+    loop.exec();
+    if (!reply->isFinished() || reply->error() != QNetworkReply::NoError) {
+        return false;
+    }
+
+    QUrl endpoint;
+    for (const auto &item : QJsonDocument::fromJson(reply->readAll()).array()) {
+        const auto tab = item.toObject();
+        const QUrl page(tab.value("url").toString());
+        const QUrl socket(tab.value("webSocketDebuggerUrl").toString());
+        if (tab.value("title").toString() == "SharedJSContext"
+            && page.host() == "steamloopback.host"
+            && socket.path().startsWith("/devtools/page/")) {
+            endpoint = QUrl(QStringLiteral("ws://127.0.0.1:8080"));
+            endpoint.setPath(socket.path());
+            break;
+        }
+    }
+    if (endpoint.isEmpty()) {
+        return false;
+    }
+
+    // Steam asset types: portrait capsule, hero, logo and wide capsule.
+    const QStringList names{"cover", "hero", "cover", "preview"};
+    QStringList calls;
+    // Submit the wide tile first. Steam may reload it on any asset change,
+    // including while a concurrent write to the tile is still in progress.
+    for (int type : {3, 0, 1, 2}) {
+        QFile image(QDir(artworkDir).filePath(QStringLiteral("aerocore-browser-%1.png").arg(names[type])));
+        if (!image.open(QIODevice::ReadOnly) || !image.peek(8).startsWith("\x89PNG")) {
+            continue;
+        }
+        calls << QStringLiteral("await SteamClient.Apps.SetCustomArtworkForApp(%1,'%2','png',%3);")
+                     .arg(appId).arg(QString::fromLatin1(image.readAll().toBase64())).arg(type);
+    }
+    if (calls.isEmpty()) {
+        return false;
+    }
+    const QString expression = QStringLiteral(
+        "(async()=>{"
+        "const app=appStore.GetAppOverviewByAppID(%1);"
+        "if(app?.app_type !== 0x40000000) return false;"
+        "%2 return true;})()").arg(appId).arg(calls.join(QString()));
+    QWebSocket socket;
+    socket.setProxy(QNetworkProxy::NoProxy);
+    bool refreshed = false;
+    QObject::connect(&socket, &QWebSocket::connected, &loop, [&] {
+        const QJsonObject params{{"expression", expression}, {"awaitPromise", true}};
+        const QJsonObject command{{"id", 1}, {"method", "Runtime.evaluate"}, {"params", params}};
+        socket.sendTextMessage(QString::fromUtf8(QJsonDocument(command).toJson(QJsonDocument::Compact)));
+    });
+    QObject::connect(&socket, &QWebSocket::textMessageReceived, &loop, [&](const QString &message) {
+        const auto response = QJsonDocument::fromJson(message.toUtf8()).object();
+        if (response.value("id").toInt() == 1) {
+            refreshed = response["result"].toObject()["result"].toObject()["value"].toBool();
+            loop.quit();
+        }
+    });
+    QObject::connect(&socket, &QWebSocket::disconnected, &loop, &QEventLoop::quit);
+    timeout.start(5000);
+    socket.open(endpoint);
+    loop.exec();
+    return refreshed;
+}
+
+// Steam owns shortcuts.vdf while running. Only read it to avoid duplicates
+// and to learn the actual app ID Steam assigned before copying artwork.
+int registerWithSteam(const QString &path, const QString &launcher,
+                      const QString &desktop, const QString &artworkDir)
+{
+    const QString target = canonicalPath(launcher);
+    for (int attempt = 0; attempt <= 50; ++attempt) {
+        if (attempt > 0) {
+            QThread::msleep(100);
+        }
+        QFile file(path);
+        QVector<VdfNode> root;
+        QString error;
+        if (file.exists() && (!file.open(QIODevice::ReadOnly)
+                              || !VdfReader(file.readAll()).read(&root, &error))) {
+            if (attempt == 0) {
+                QTextStream(stderr) << "Could not read " << path << ": " << error << '\n';
+                return 1;
+            }
+        } else if (const auto *shortcuts = findNode(root, "shortcuts")) {
+            for (const auto &entry : shortcuts->children) {
+                const auto exe = unquotePath(fieldString(entry.children, "exe"));
+                if (exe.isEmpty() || canonicalPath(exe) != target) {
+                    continue;
+                }
+                const auto *id = findNode(entry.children, "appid");
+                if (!id || id->type != kInt32) {
+                    QTextStream(stderr) << "Missing Steam shortcut ID.\n";
+                    return 1;
+                }
+                const auto grid = QFileInfo(path).dir().filePath(QStringLiteral("grid"));
+                if (!copyArtwork(artworkDir, grid, static_cast<quint32>(id->int32Value), &error)) {
+                    QTextStream(stderr) << error << '\n';
+                    return 1;
+                }
+                if (!refreshArtwork(artworkDir, static_cast<quint32>(id->int32Value))) {
+                    QTextStream(stderr) << "Steam artwork saved. It may appear next time Steam starts.\n";
+                }
+                QTextStream(stdout) << "Steam shortcut ready.\n";
+                return 0;
+            }
+        }
+        if (attempt == 0) {
+            const QString filePath = QFileInfo(desktop).canonicalFilePath();
+            // Some SteamOS scripts interpolate the resolved path into a Python string.
+            if (filePath.isEmpty() || filePath.contains(QRegularExpression(QStringLiteral(R"(["\\\r\n])")))
+                || runOnHost(QStringLiteral("steamos-add-to-steam"), {filePath}) != 0) {
+                QTextStream(stderr) << "Could not add " << desktop
+                                    << " using steamos-add-to-steam. Add it manually in Steam.\n";
+                return 1;
+            }
+        }
+    }
+    QTextStream(stderr) << "Steam has not confirmed the shortcut yet. Check your library before retrying.\n";
+    return 1;
 }
 
 int installShortcut(const QString &path,
@@ -557,14 +736,6 @@ int installShortcut(const QString &path,
         << "artwork id: " << appId << '\n'
         << "Start Steam again and open Gaming Mode to verify the entry.\n";
     return 0;
-}
-
-QString unquotePath(QByteArray value)
-{
-    if (value.size() >= 2 && value.startsWith('"') && value.endsWith('"')) {
-        value = value.sliced(1, value.size() - 2);
-    }
-    return QString::fromUtf8(value);
 }
 
 bool isWithinDirectory(const QString &path, const QString &directory)
@@ -688,6 +859,8 @@ int main(int argc, char **argv)
     const QCommandLineOption fileOption(QStringLiteral("file"), QStringLiteral("override shortcuts.vdf path"), QStringLiteral("path"));
     const QCommandLineOption removeOption(QStringLiteral("remove"), QStringLiteral("remove shortcuts for an installed directory"));
     const QCommandLineOption installDirOption(QStringLiteral("install-dir"), QStringLiteral("installed application directory"), QStringLiteral("path"));
+    const QCommandLineOption desktopOption(QStringLiteral("desktop"), QStringLiteral("desktop entry for a running Steam client"), QStringLiteral("path"));
+    parser.addOption(desktopOption);
     parser.addOption(listOption);
     parser.addOption(nameOption);
     parser.addOption(launcherOption);
@@ -748,6 +921,22 @@ int main(int argc, char **argv)
 
     const QString icon = parser.value(iconOption);
     const QString artworkDir = parser.value(artworkOption);
+    if (parser.isSet(desktopOption)) {
+        // Only a confirmed absence of Steam permits an offline database write.
+        // Map pgrep's no-match result to a distinct code because
+        // distrobox-host-exec can itself fail with status 1.
+        const int status = runOnHost(QStringLiteral("sh"), {
+            QStringLiteral("-c"),
+            QStringLiteral("pgrep -u $(id -u) -x 'steam|steamwebhelper' >/dev/null || "
+                           "{ [ $? = 1 ] && exit 10 || exit 2; }")});
+        if (status == 0) {
+            return registerWithSteam(targets.first(), launcher, parser.value(desktopOption), artworkDir);
+        }
+        if (status != 10) {
+            QTextStream(stderr) << "Could not determine whether Steam is running.\n";
+            return 1;
+        }
+    }
     return installShortcut(targets.first(), parser.value(nameOption), launcher, icon, artworkDir,
                            parser.value(launchOptionsOption));
 }

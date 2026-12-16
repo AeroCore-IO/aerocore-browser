@@ -56,40 +56,6 @@ if [[ -n "${CURRENT_VERSION}" ]] && version_is_less "${PACKAGE_VERSION}" "${CURR
     exit 3
 fi
 
-steam_is_running() {
-    pgrep -x steam >/dev/null 2>&1 || pgrep -x steamwebhelper >/dev/null 2>&1
-}
-
-run_on_host() {
-    if command -v distrobox-host-exec >/dev/null 2>&1; then
-        distrobox-host-exec "$@"
-    else
-        "$@"
-    fi
-}
-
-close_steam() {
-    local attempt pids pid
-
-    if command -v steam >/dev/null 2>&1 || command -v distrobox-host-exec >/dev/null 2>&1; then
-        run_on_host steam -shutdown >/dev/null 2>&1 || true
-    fi
-    for ((attempt = 0; attempt < 15; attempt++)); do
-        steam_is_running || return 0
-        sleep 1
-    done
-
-    pids="$( { pgrep -x steam || true; pgrep -x steamwebhelper || true; } | sort -u )"
-    while IFS= read -r pid; do
-        [[ -n "${pid}" ]] && kill -TERM "${pid}" 2>/dev/null || true
-    done <<<"${pids}"
-    for ((attempt = 0; attempt < 5; attempt++)); do
-        steam_is_running || return 0
-        sleep 1
-    done
-    return 1
-}
-
 # CEF subprocesses use the same executable path. Refuse to replace the bundle
 # while any browser process still has this installation's executable open.
 for process in /proc/[0-9]*; do
@@ -107,36 +73,23 @@ if [[ "${FIRST_INSTALL}" -eq 1 ]]; then
         printf 'Missing Steam shortcut helper: %s\n' "${STEAM_SHORTCUT_HELPER}" >&2
         exit 1
     }
-    if steam_is_running; then
-        if [[ ! -r /dev/tty ]]; then
-            printf 'Steam is running. Re-run make install in an interactive terminal to confirm closing Steam for shortcut registration.\n' >&2
-            exit 5
-        fi
-        answer=""
-        read -r -p 'Steam is running. Close Steam and register the browser shortcut? [y/N] ' answer </dev/tty
-        case "${answer}" in
-            y|Y|yes|YES|Yes) ;;
-            *) printf 'Installation cancelled.\n' >&2; exit 1 ;;
-        esac
-        close_steam || {
-            printf 'Could not close Steam; refusing to write its shortcut database.\n' >&2
-            exit 6
-        }
-    fi
 fi
 
 mkdir -p "${INSTALL_DIR}"
 cp -a "${PACKAGE_DIR}/." "${INSTALL_DIR}/"
 
+variant="$(sed -n 's/^variant: "\([^"]*\)"$/\1/p' "${PACKAGE_DIR}/manifest.yaml")"
+shortcut_name="汽核浏览器"
+[[ "${variant}" == "international" ]] && shortcut_name="AeroCore Browser"
 DESKTOP_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
 mkdir -p "${DESKTOP_DIR}"
 cat >"${DESKTOP_DIR}/io.aerocore.Browser.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=AeroCore Browser
+Name=${shortcut_name}
 Comment=Controller-first browser for SteamOS Gaming Mode
 Exec="${INSTALL_DIR}/run.sh"
-Icon=${INSTALL_DIR}/io.aerocore.Browser.svg
+Icon=${INSTALL_DIR}/aerocore-browser-steam-icon.png
 Terminal=false
 Categories=Network;WebBrowser;
 StartupNotify=true
@@ -144,11 +97,9 @@ EOF
 chmod 0644 "${DESKTOP_DIR}/io.aerocore.Browser.desktop"
 
 if [[ "${FIRST_INSTALL}" -eq 1 ]]; then
-    variant="$(sed -n 's/^variant: "\([^"]*\)"$/\1/p' "${PACKAGE_DIR}/manifest.yaml")"
-    shortcut_name="汽核浏览器"
-    [[ "${variant}" == "international" ]] && shortcut_name="AeroCore Browser"
     if ! LD_LIBRARY_PATH="${INSTALL_DIR}/lib:${INSTALL_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
         "${STEAM_SHORTCUT_HELPER}" \
+        --desktop "${DESKTOP_DIR}/io.aerocore.Browser.desktop" \
         --name "${shortcut_name}" \
         --launcher "${INSTALL_DIR}/run.sh" \
         --icon "${INSTALL_DIR}/aerocore-browser-steam-icon.png" \
@@ -162,8 +113,3 @@ printf '%s\n' "${PACKAGE_VERSION}" >"${VERSION_FILE}.tmp"
 mv -f "${VERSION_FILE}.tmp" "${VERSION_FILE}"
 
 printf 'Installed AeroCore Browser %s to %s\n' "${PACKAGE_VERSION}" "${INSTALL_DIR}"
-if [[ "${FIRST_INSTALL}" -eq 1 ]]; then
-    printf 'Open Steam to use the new non-Steam shortcut.\n'
-else
-    printf 'Steam was left running; its existing shortcut still targets this path.\n'
-fi

@@ -351,6 +351,8 @@ if (UNIX AND NOT WIN32)
 
     target_link_libraries(aerocore-steam-shortcut PRIVATE
         Qt6::Core
+        Qt6::Network
+        Qt6::WebSockets
     )
 endif()
 

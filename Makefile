@@ -213,6 +213,7 @@ install: check-appimage-host
 		-DCMAKE_INSTALL_PREFIX="$(CURDIR)/$(INSTALLER_BUILD_DIR)/install"
 	$(CMAKE) --build "$(INSTALLER_BUILD_DIR)" --target aerocore-steam-shortcut --parallel "$(JOBS)"
 	install -d "$(INSTALL_DIST_DIR)/usr/bin" "$(INSTALL_DIST_DIR)/usr/share/aerocore-browser/steam"
+	$(CMAKE) --install "$(INSTALLER_BUILD_DIR)" --component ShortcutRuntime --prefix "$(INSTALL_DIST_DIR)"
 	install -m 0755 "$(INSTALLER_BUILD_DIR)/aerocore-steam-shortcut" "$(INSTALL_DIST_DIR)/usr/bin/aerocore-steam-shortcut"
 	install -m 0644 src/content/res/logo.png "$(INSTALL_DIST_DIR)/aerocore-browser-steam-icon.png"
 	install -m 0644 assets/steam/aerocore-browser-cover.png assets/steam/aerocore-browser-header.png \
@@ -263,6 +264,7 @@ package-appimage: check-appimage-host
 	install -m 0755 appimage/install.sh "$(APPIMAGE_DIR)/usr/bin/aerocore-browser-install-payload"; \
 	install -d "$(APPIMAGE_DIR)/usr/libexec"; \
 	install -m 0755 scripts/ensure-widevine-cdm.sh "$(APPIMAGE_DIR)/usr/libexec/aerocore-browser-ensure-widevine-cdm"; \
+	$(CMAKE) --install "$(INSTALLER_BUILD_DIR)" --component ShortcutRuntime --prefix "$(APPIMAGE_DIR)"; \
 	install -m 0755 "$(INSTALLER_BUILD_DIR)/aerocore-steam-shortcut" "$(APPIMAGE_DIR)/usr/bin/aerocore-steam-shortcut"; \
 	install -d "$(APPIMAGE_DIR)/usr/share/aerocore-browser/steam"; \
 	install -m 0644 src/content/res/logo.png "$(APPIMAGE_DIR)/aerocore-browser-steam-icon.png"; \
